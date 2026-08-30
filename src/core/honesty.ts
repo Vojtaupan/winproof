@@ -15,11 +15,24 @@ import type { Finding, UnknownReason } from './verdict.ts';
 
 export interface Summary {
   /** Findings that reached a proven verdict: BREAKS, RISKY or SAFE. */
-  evaluated: number;
+  decided: number;
   breaks: number;
   risky: number;
   unknown: number;
   unknownByReason: Partial<Record<UnknownReason, number>>;
+}
+
+/**
+ * What the run actually examined.
+ *
+ * This must be counted separately from findings, and dogfooding proved why: a
+ * genuinely clean repo produces zero findings, and a gate that infers coverage
+ * from findings then reports "no files were analysed" - accusing itself of
+ * having done nothing. The denominator is units examined, never defects found.
+ */
+export interface Coverage {
+  /** Files and manifests successfully examined. */
+  evaluated: number;
 }
 
 export interface Headline {
@@ -36,7 +49,7 @@ const REASON_LABEL: Record<UnknownReason, string> = {
 
 export function summarise(findings: readonly Finding[]): Summary {
   const unknownByReason: Partial<Record<UnknownReason, number>> = {};
-  let evaluated = 0;
+  let decided = 0;
   let breaks = 0;
   let risky = 0;
   let unknown = 0;
@@ -48,12 +61,12 @@ export function summarise(findings: readonly Finding[]): Summary {
       unknownByReason[reason] = (unknownByReason[reason] ?? 0) + 1;
       continue;
     }
-    evaluated++;
+    decided++;
     if (f.verdict === 'BREAKS') breaks++;
     else if (f.verdict === 'RISKY') risky++;
   }
 
-  return { evaluated, breaks, risky, unknown, unknownByReason };
+  return { decided, breaks, risky, unknown, unknownByReason };
 }
 
 function unknownClause(s: Summary): string {
@@ -70,14 +83,14 @@ function unknownClause(s: Summary): string {
  * a vacuous truth and is exactly what a mistyped path looks like - greenrot
  * shipped that defect and had to fix it after the fact.
  */
-export function headline(findings: readonly Finding[]): Headline {
+export function headline(findings: readonly Finding[], coverage: Coverage): Headline {
   const s = summarise(findings);
 
-  if (s.evaluated === 0 && s.unknown === 0) {
+  if (coverage.evaluated === 0) {
     return { mayClaimClean: false, text: 'no files were analysed - is the path right?' };
   }
 
-  const mayClaimClean = s.breaks === 0 && s.unknown === 0 && s.evaluated > 0;
+  const mayClaimClean = s.breaks === 0 && s.unknown === 0;
   const riskyClause = s.risky > 0 ? ` - ${s.risky} worth a look` : '';
 
   if (s.breaks > 0) {
@@ -85,7 +98,7 @@ export function headline(findings: readonly Finding[]): Headline {
       mayClaimClean: false,
       text:
         `${s.breaks} construct${s.breaks === 1 ? '' : 's'} that break${s.breaks === 1 ? 's' : ''} ` +
-        `on Windows, among the ${s.evaluated} I could evaluate${riskyClause}` +
+        `on Windows, across the ${coverage.evaluated} files I could evaluate${riskyClause}` +
         (s.unknown > 0 ? unknownClause(s) : ''),
     };
   }
@@ -93,8 +106,8 @@ export function headline(findings: readonly Finding[]): Headline {
   return {
     mayClaimClean,
     text:
-      `no Windows-breaking constructs among the ${s.evaluated} I could evaluate${riskyClause}` +
-      (s.unknown > 0 ? unknownClause(s) : ''),
+      `no Windows-breaking constructs across the ${coverage.evaluated} files I could ` +
+      `evaluate${riskyClause}` + (s.unknown > 0 ? unknownClause(s) : ''),
   };
 }
 
@@ -108,9 +121,9 @@ export function headline(findings: readonly Finding[]): Headline {
  * 1 outranks 2: a proven accusation is more actionable than an admission of
  * ignorance, and the UNKNOWNs still appear in the report body.
  */
-export function exitCode(findings: readonly Finding[]): 0 | 1 | 2 {
+export function exitCode(findings: readonly Finding[], coverage: Coverage): 0 | 1 | 2 {
   const s = summarise(findings);
   if (s.breaks > 0) return 1;
-  if (s.unknown > 0 || s.evaluated === 0) return 2;
+  if (s.unknown > 0 || coverage.evaluated === 0) return 2;
   return 0;
 }
