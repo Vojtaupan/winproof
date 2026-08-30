@@ -1,0 +1,38 @@
+{
+  "name": "winproof",
+  "version": "0.1.0",
+  "description": "Which constructs in this repo break when a Windows developer clones it? Proves it, or says it could not.",
+  "type": "module",
+  "bin": {
+    "winproof": "./dist/surface/cli.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "PRIOR-ART.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit",
+    "gate": "node scripts/fp-gate.mjs"
+  },
+  "keywords": [
+    "windows",
+    "cross-platform",
+    "portability",
+    "lint",
+    "npm-scripts",
+    "crlf",
+    "ci"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0"
+  }
+}
