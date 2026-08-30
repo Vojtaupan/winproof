@@ -163,3 +163,110 @@ export function scanPaths(files: readonly TrackedFile[]): Candidate[] {
   for (const f of files) out.push(...perPathChecks(f));
   return out;
 }
+
+/* ------------------------------------------------------------------------- *
+ * A7 - line endings.
+ *
+ * The check with a real scar behind it. A `\r` at the end of a shebang line
+ * makes the kernel look for an interpreter literally named "sh\r", and the
+ * error names something else entirely - so the defect reads as a missing
+ * interpreter, a broken PATH, anything but the true cause. On this operation a
+ * CRLF shell script silently killed a CI scrub gate while the build stayed
+ * green.
+ * ------------------------------------------------------------------------- */
+
+export interface TrackedContent extends TrackedFile {
+  content: string;
+}
+
+const SHELL_EXTENSIONS = ['.sh', '.bash', '.zsh', '.ksh'];
+
+function isScript(f: TrackedContent): boolean {
+  if (SHELL_EXTENSIONS.some((e) => f.path.toLowerCase().endsWith(e))) return true;
+  return f.content.startsWith('#!');
+}
+
+/** Line number (1-indexed) of the first CRLF, or 0 if there is none. */
+function firstCrlfLine(content: string): number {
+  const lines = content.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i]!.endsWith('\r')) return i + 1;
+  }
+  return 0;
+}
+
+/**
+ * Does a .gitattributes rule pin this path's line endings?
+ *
+ * Either `eol=lf` (force LF on checkout) or `-text` (disable conversion
+ * entirely) protects the file. Deliberately a small matcher: we need to know
+ * whether the repo took a position, not to reimplement gitattributes.
+ */
+function isNormalised(path: string, gitattributes: string | null): boolean {
+  if (!gitattributes) return false;
+
+  for (const raw of gitattributes.split('\n')) {
+    const line = raw.trim();
+    if (line.length === 0 || line.startsWith('#')) continue;
+
+    const [pattern, ...attrs] = line.split(/\s+/);
+    if (!pattern) continue;
+
+    const protects = attrs.some((a) => a === 'eol=lf' || a === '-text');
+    if (!protects) continue;
+
+    if (pattern === '*') return true;
+    if (pattern.startsWith('*.')) {
+      if (path.toLowerCase().endsWith(pattern.slice(1).toLowerCase())) return true;
+      continue;
+    }
+    if (pattern === path) return true;
+  }
+  return false;
+}
+
+export function scanLineEndings(
+  files: readonly TrackedContent[],
+  gitattributes: string | null,
+): Candidate[] {
+  const out: Candidate[] = [];
+
+  for (const f of files) {
+    if (!isScript(f)) continue;
+
+    const crlfLine = firstCrlfLine(f.content);
+
+    if (crlfLine > 0) {
+      // Already committed with CRLF. Normalisation cannot undo what is in the
+      // index, so this is flagged regardless of .gitattributes.
+      const shebang = f.content.startsWith('#!') && crlfLine === 1;
+      out.push({
+        check: 'A7',
+        file: f.path,
+        line: crlfLine,
+        message: shebang
+          ? `shebang line ends with a carriage return - the interpreter is looked up as ` +
+            `"${f.content.slice(2, f.content.indexOf('\r')).trim()}\r" and the error will name ` +
+            `anything but this`
+          : `script is committed with CRLF line endings - a \r reaches the shell as part of the ` +
+            `last token on each line`,
+        severityIfReachable: 'BREAKS',
+      });
+      continue;
+    }
+
+    if (!isNormalised(f.path, gitattributes)) {
+      out.push({
+        check: 'A7',
+        file: f.path,
+        line: 1,
+        message:
+          `script has LF endings but no .gitattributes rule pins them - a Windows clone with ` +
+          `core.autocrlf=true converts it to CRLF on checkout, breaking it for that user only`,
+        severityIfReachable: 'RISKY',
+      });
+    }
+  }
+
+  return out;
+}
