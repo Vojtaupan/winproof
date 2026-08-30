@@ -1,0 +1,65 @@
+name: ci
+on: [push, pull_request]
+
+jobs:
+  # The test suite runs .ts directly through Node's type stripping, which only
+  # exists from 22.6. Node 20 is our engines floor and is covered by `smoke`
+  # below, against the built artifact - which is what a consumer actually runs.
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: [22, 24]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '${{ matrix.node }}' }
+      - run: npm install
+      - run: npm run typecheck
+      - run: npm test
+
+  # The publish gate. A single false BREAKS blocks release, because BREAKS is an
+  # accusation. This job exists to be able to go red.
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm install
+      - run: npm run gate
+
+  # winproof audits itself, at maximum strictness, on both platforms. Exit 0 is
+  # required: not merely "no breaks" but "nothing left unevaluated" either.
+  selfaudit:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm install
+      - run: npm run build
+      - run: node dist/surface/cli.js . --strict-reachability --no-color
+
+  # The engines floor. Proves the published artifact runs on Node 20, where
+  # type stripping does not exist.
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: npm install
+      - run: npm run build
+      - run: node dist/surface/cli.js . --no-color
+      - run: node dist/surface/cli.js . --json
